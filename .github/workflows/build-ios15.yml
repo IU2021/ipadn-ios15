@@ -8,26 +8,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
       - name: Clone iPadn v2.3.5 free version
         run: git clone --depth 1 https://github.com/mengangs/ipadn src
       - name: Patch to iOS 15
-        working-directory: src
-        run: |
-          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = 16.0/IPHONEOS_DEPLOYMENT_TARGET = 15.0/g' iPadn-iOS/iPadn.xcodeproj/project.pbxproj
-          grep -rl "NavigationStack" iPadn-iOS/iPadn --include="*.swift" | xargs sed -i '' 's/NavigationStack/NavigationView/g'
-          python3 - <<'PYEOF'
-          import re,pathlib
-          for p in list(pathlib.Path('iPadn-iOS/iPadn').rglob('*.swift'))+list(pathlib.Path('iPadn-iOS/iPadnLiveActivity').rglob('*.swift')):
-              s=p.read_text(); orig=s
-              s=re.sub(r'\.scrollContentBackground\([^)]*\)','',s)
-              s=re.sub(r'\.toolbarBackground\([^)]*\)','',s)
-              s=re.sub(r'\.presentationDetents\(\[[^\]]*\]\)','',s)
-              s=re.sub(r'\.presentationDragIndicator\([^)]*\)','',s)
-              s=s.replace('Grid(horizontalSpacing: 8, verticalSpacing: 8)','VStack(spacing: 8)').replace('GridRow','HStack')
-              s=re.sub(r'\.contentTransition\(\.[a-zA-Z]+\([^)]*\)\)','',s); s=re.sub(r'\.contentTransition\([^)]*\)','',s)
-              s=s.replace(', .accessoryCircular','').replace('case .accessoryCircular:','case .systemLarge:').replace('AccessoryWidgetBackground()','Color.clear')
-              if s!=orig: p.write_text(s)
-          PYEOF
+        run: python3 patch_ios15.py src
       - name: Build unsigned IPA
         working-directory: src/iPadn-iOS
         run: bash scripts/build_unsigned_ipa.sh 2>&1 | tee ../../build.log; test ${PIPESTATUS[0]} -eq 0
