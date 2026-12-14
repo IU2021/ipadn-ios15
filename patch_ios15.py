@@ -390,7 +390,9 @@ bs = IOS / 'scripts' / 'build_unsigned_ipa.sh'
 s = bs.read_text()
 # replace ditto packaging (adds __MACOSX/AppleDouble entries some installers choke on)
 old = 'ditto -c -k --keepParent "$package_root/Payload" "$project_root/build/iPadn-unsigned.ipa"'
-new = '''test -f "$package_root/Payload/iPadn.app/Info.plist" || { echo "ERROR: Payload/iPadn.app/Info.plist missing before packaging"; ls -la "$package_root/Payload/iPadn.app" || true; exit 1; }
+new = '''echo "::error::APP_CONTENTS $(ls "$package_root/Payload/iPadn.app" 2>/dev/null | tr '\n' ' ')"
+echo "::error::DERIVED_PLISTS $(find "$project_root/build/DerivedData/Build/Products" -name Info.plist 2>/dev/null | head -5 | tr '\n' ' ')"
+test -f "$package_root/Payload/iPadn.app/Info.plist" || { echo "ERROR: Payload/iPadn.app/Info.plist missing before packaging"; exit 1; }
 rm -f "$project_root/build/iPadn-unsigned.ipa"
 (cd "$package_root" && zip -qry "$project_root/build/iPadn-unsigned.ipa" Payload -x '*/__MACOSX/*' '*/._*')
 unzip -l "$project_root/build/iPadn-unsigned.ipa" > /tmp/ipa-list.txt
