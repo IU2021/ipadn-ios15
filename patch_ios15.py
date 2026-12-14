@@ -393,11 +393,12 @@ old = 'ditto -c -k --keepParent "$package_root/Payload" "$project_root/build/iPa
 new = '''test -f "$package_root/Payload/iPadn.app/Info.plist" || { echo "ERROR: Payload/iPadn.app/Info.plist missing before packaging"; ls -la "$package_root/Payload/iPadn.app" || true; exit 1; }
 rm -f "$project_root/build/iPadn-unsigned.ipa"
 (cd "$package_root" && zip -qry "$project_root/build/iPadn-unsigned.ipa" Payload -x '*/__MACOSX/*' '*/._*')
-echo "IPA contents (top):"
-unzip -l "$project_root/build/iPadn-unsigned.ipa" | head -30
-unzip -l "$project_root/build/iPadn-unsigned.ipa" | grep -q "Payload/iPadn.app/Info.plist" || { echo "ERROR: Info.plist not in IPA"; exit 1; }
+unzip -l "$project_root/build/iPadn-unsigned.ipa" > /tmp/ipa-list.txt
+echo "IPA contents (top):"; head -30 /tmp/ipa-list.txt
+grep -q "Payload/iPadn.app/Info.plist" /tmp/ipa-list.txt || { echo "ERROR: Info.plist not in IPA"; exit 1; }
 echo "Info.plist verified inside IPA"'''
 assert old in s
 s = s.replace(old, new)
+s = s.replace('grep -E "error:"', 'grep -iE "error|missing|not in IPA"')
 bs.write_text(s)
 print('round3 packaging patch done')
