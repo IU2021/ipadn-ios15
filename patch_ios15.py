@@ -404,3 +404,15 @@ s = s.replace(old, new)
 s = s.replace('grep -E "error:"', 'grep -iE "error|missing|not in IPA"')
 bs.write_text(s)
 print('round3 packaging patch done')
+
+# --- round 4: select newest Xcode (upstream CI uses Xcode 27.x; default may skip product steps) ---
+bs = IOS / 'scripts' / 'build_unsigned_ipa.sh'
+s = bs.read_text()
+s = s.replace('python3 "$project_root/scripts/assemble_runtime.py"',
+'''newest_xcode="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)"
+if [ -n "$newest_xcode" ]; then export DEVELOPER_DIR="$newest_xcode/Contents/Developer"; fi
+echo "::error::XCODE $(xcodebuild -version | tr '\\n' ' ') DEVELOPER_DIR=${DEVELOPER_DIR:-default}"
+python3 "$project_root/scripts/assemble_runtime.py"''', 1)
+s = s.replace('CODE_SIGNING_ALLOWED=NO \\', 'CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \\')
+bs.write_text(s)
+print('round4 patch done')
