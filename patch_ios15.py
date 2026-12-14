@@ -418,3 +418,34 @@ python3 "$project_root/scripts/assemble_runtime.py"''', 1)
 s = s.replace('CODE_SIGNING_ALLOWED=NO \\', 'CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \\')
 bs.write_text(s)
 print('round4 patch done')
+
+# --- round 5: remaining compile errors ---
+for base in (APP, EXT):
+    for p in base.rglob('*.swift'):
+        orig = p.read_text(); s = orig
+        s = re.sub(r'AppText\.text\(String\.LocalizationValue\(([^)]+)\)\)', r'AppText.text(\1)', s)
+        s = s.replace('.regionCode.uppercased()', '.regionCode?.uppercased()')
+        if s != orig:
+            p.write_text(s)
+
+ts = APP / 'App' / 'ToolStore.swift'
+s = ts.read_text()
+s = s.replace('        return [\n            "iPadn " +', '        let lines: [String] = [\n            "iPadn " +')
+s = s.replace('''            "Contains no credentials, cookies, Apple account names or download URLs."
+        ].joined(separator: "\\n")''', '''            "Contains no credentials, cookies, Apple account names or download URLs."
+        ]
+        return lines.joined(separator: "\\n")''')
+ts.write_text(s)
+
+dv = APP / 'Views' / 'DiscoverViews.swift'
+s = dv.read_text()
+s = s.replace('''                        Button { region = code == store.settings.store.country.uppercased() ? nil : code } label: {
+                            if code == country.uppercased() { Label(StoreRegions.flag(code) + " " + StoreRegions.name(code), systemImage: "checkmark") }
+                            else { Text(StoreRegions.flag(code) + " " + StoreRegions.name(code)) }
+                        }''', '''                        Button { region = code == store.settings.store.country.uppercased() ? nil : code } label: {
+                            let title: String = StoreRegions.flag(code) + " " + StoreRegions.name(code)
+                            if code == country.uppercased() { Label(title, systemImage: "checkmark") }
+                            else { Text(title) }
+                        }''')
+dv.write_text(s)
+print('round5 patch done')
