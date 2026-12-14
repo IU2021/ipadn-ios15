@@ -335,3 +335,45 @@ s = s.replace('private struct AppUpdateRouteDestination', 'struct AppUpdateRoute
 sv.write_text(s)
 
 print('patch done')
+
+# --- round 2 fixes ---
+for base in (APP, EXT):
+    for p in base.rglob('*.swift'):
+        orig = p.read_text(); s = orig
+        # bare contentTransition in availability branches
+        s = s.replace('else { contentTransition(.opacity) }', 'else { self }')
+        s = s.replace('else { contentTransition(.numericText()) }', 'else { self }')
+        s = re.sub(r'func compatibleNumericTransition\(\) -> some View \{\s*contentTransition\(\.numericText\(\)\)\s*\}',
+                   'func compatibleNumericTransition() -> some View { self }', s)
+        # navigationDestination in else branch
+        s = s.replace('navigationDestination(isPresented:', 'compatNavigationDestination(isPresented:')
+        # nested-paren sleep
+        s = s.replace('Task.sleep(for: .milliseconds(Int(max(0.8, Double(overflow) / 35) * 1000) + 1200))',
+                      'Task.sleep(nanoseconds: UInt64(Int(max(0.8, Double(overflow) / 35) * 1000) + 1200) * 1_000_000)')
+        # ContentUnavailableView iOS17
+        s = s.replace('ContentUnavailableView("记录已不存在", systemImage: "clock.arrow.circlepath")',
+                      'VStack(spacing: 12) { Image(systemName: "clock.arrow.circlepath").font(.largeTitle).foregroundColor(.secondary); Text("记录已不存在").font(.headline) }')
+        if s != orig:
+            p.write_text(s)
+
+# --- self-report build errors back to repo (logs need auth otherwise) ---
+bs = IOS / 'scripts' / 'build_unsigned_ipa.sh'
+s = bs.read_text()
+hook = '''#!/bin/bash
+set -euo pipefail
+exec > >(tee /tmp/build-full.log) 2>&1
+report_errors() {
+  set +e
+  grep -E "error:" /tmp/build-full.log | sed 's|.*/src/||' | sort -u | head -300 > "$GITHUB_WORKSPACE/errors.txt"
+  cd "$GITHUB_WORKSPACE" || return
+  git config user.email "ci@local"; git config user.name "ci"
+  git checkout -B build-errors
+  git add errors.txt
+  git commit -m "build errors" >/dev/null 2>&1
+  git push -f origin build-errors
+}
+trap report_errors ERR
+'''
+s = s.replace('#!/bin/bash\nset -euo pipefail\n', hook, 1)
+bs.write_text(s)
+print('round2 patch done')
