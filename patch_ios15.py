@@ -118,7 +118,7 @@ def patch(s: str) -> str:
         s = s.replace(a, b)
     # labeled content / share link
     s = re.sub(r'\bLabeledContent\b', 'CompatLabeledContent', s)
-    s = re.sub(r'\.labeledContentStyle\([^)]*\)', '', s)
+    s = re.sub(r'\.labeledContentStyle\((?:[^()]|\([^()]*\))+\)', '', s)
     s = re.sub(r'\bShareLink\(', 'CompatShareLink(', s)
     # sleep
     s = re.sub(r'Task\.sleep\(for: \.milliseconds\(([^)]+)\)\)',
