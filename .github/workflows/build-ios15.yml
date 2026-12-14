@@ -17,17 +17,24 @@ jobs:
           grep -rl "NavigationStack" iPadn-iOS/iPadn --include="*.swift" | xargs sed -i '' 's/NavigationStack/NavigationView/g'
           python3 - <<'PYEOF'
           import re,pathlib
-          for p in pathlib.Path('iPadn-iOS/iPadn').rglob('*.swift'):
+          for p in list(pathlib.Path('iPadn-iOS/iPadn').rglob('*.swift'))+list(pathlib.Path('iPadn-iOS/iPadnLiveActivity').rglob('*.swift')):
               s=p.read_text(); orig=s
               s=re.sub(r'\.scrollContentBackground\([^)]*\)','',s)
               s=re.sub(r'\.toolbarBackground\([^)]*\)','',s)
               s=re.sub(r'\.presentationDetents\(\[[^\]]*\]\)','',s)
               s=re.sub(r'\.presentationDragIndicator\([^)]*\)','',s)
+              s=s.replace('Grid(horizontalSpacing: 8, verticalSpacing: 8)','VStack(spacing: 8)').replace('GridRow','HStack')
               if s!=orig: p.write_text(s)
           PYEOF
       - name: Build unsigned IPA
         working-directory: src/iPadn-iOS
-        run: bash scripts/build_unsigned_ipa.sh
+        run: bash scripts/build_unsigned_ipa.sh 2>&1 | tee ../../build.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
       - uses: actions/upload-artifact@v4
         with:
           name: iPadn-ios15-unsigned
