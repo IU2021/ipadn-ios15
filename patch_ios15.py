@@ -449,3 +449,36 @@ s = s.replace('''                        Button { region = code == store.setting
                         }''')
 dv.write_text(s)
 print('round5 patch done')
+
+# --- round 6 ---
+ti = APP / 'App' / 'ToolIntents.swift'
+s = ti.read_text()
+s = s.replace('''    init(_ title: LocalizedStringKey, value: String) where Label == Text, Content == Text {
+        self.label = Text(title); self.content = Text(verbatim: value)
+    }''', '''    init(_ title: LocalizedStringKey, value: String) where Label == Text, Content == Text {
+        self.label = Text(title); self.content = Text(verbatim: value)
+    }
+    init(_ title: String, @ViewBuilder content: () -> Content) where Label == Text {
+        self.label = Text(verbatim: title); self.content = content()
+    }
+    init(_ title: String, value: String) where Label == Text, Content == Text {
+        self.label = Text(verbatim: title); self.content = Text(verbatim: value)
+    }''')
+ti.write_text(s)
+
+dv = APP / 'Views' / 'DiscoverViews.swift'
+s = dv.read_text()
+s = s.replace('''            if platform != .macOS {
+                ToolbarItem(placement: .compatibleTopBarTrailing) {
+                    Menu {''', '''            ToolbarItem(placement: .compatibleTopBarTrailing) {
+                if platform != .macOS {
+                    Menu {''')
+s = s.replace('''                    .accessibilityLabel(AppText.text("分类：\\(genre.title)"))
+                }
+            }
+        }''', '''                    .accessibilityLabel(AppText.text("分类：\\(genre.title)"))
+                }
+            }
+        }''')
+dv.write_text(s)
+print('round6 patch done')
