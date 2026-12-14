@@ -482,3 +482,40 @@ s = s.replace('''                    .accessibilityLabel(AppText.text("分类：
         }''')
 dv.write_text(s)
 print('round6 patch done')
+
+# --- round 7: publish IPA to a download branch for a direct link ---
+bs = IOS / 'scripts' / 'build_unsigned_ipa.sh'
+s = bs.read_text()
+s += '''
+# publish IPA to ipa-download branch (direct raw link, no login needed)
+publish_ipa() {
+  local ipa="$project_root/build/iPadn-unsigned.ipa"
+  [ -f "$ipa" ] || { echo "::error::PUBLISH no ipa at $ipa"; return 0; }
+  local repo_root
+  repo_root="$(cd "$project_root/../.." && pwd)"
+  local tmpd
+  tmpd="$(mktemp -d)"
+  cp "$ipa" "$tmpd/iPadn-ios15.ipa"
+  cd "$tmpd" || return 0
+  git init -q -b ipa-download
+  git config user.email "actions@github.com"
+  git config user.name "github-actions"
+  git add iPadn-ios15.ipa
+  git commit -qm "iPadn iOS15 unsigned IPA"
+  local remote_url
+  remote_url="$(git -C "$repo_root" remote get-url origin)"
+  echo "::error::PUBLISH remote=$remote_url"
+  if git -C "$repo_root" config --get "http.https://github.com/.extraheader" > "$tmpd/extraheader.txt" 2>/dev/null; then
+    git config "http.https://github.com/.extraheader" "$(cat "$tmpd/extraheader.txt")"
+  fi
+  if git push -f "$remote_url" ipa-download 2>&1 | tail -3; then
+    echo "::error::PUBLISH_OK branch pushed"
+  else
+    echo "::error::PUBLISH_FAIL push failed"
+  fi
+  cd "$project_root" || true
+}
+publish_ipa || echo "::error::PUBLISH_FAIL exception"
+'''
+bs.write_text(s)
+print('round7 publish patch done')
