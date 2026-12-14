@@ -371,6 +371,8 @@ report_errors() {
   git add errors.txt
   git commit -m "build errors" >/dev/null 2>&1
   git push -f origin build-errors
+  grep -iE "error:|undefined|ld: " /tmp/build-full.log | head -20 | while IFS= read -r line; do echo "::error::BUILDERR $line"; done
+  exit 1
 }
 trap report_errors ERR
 '''
