@@ -24,6 +24,8 @@ jobs:
               s=re.sub(r'\.presentationDetents\(\[[^\]]*\]\)','',s)
               s=re.sub(r'\.presentationDragIndicator\([^)]*\)','',s)
               s=s.replace('Grid(horizontalSpacing: 8, verticalSpacing: 8)','VStack(spacing: 8)').replace('GridRow','HStack')
+              s=re.sub(r'\.contentTransition\([^)]*\)','',s)
+              s=s.replace(', .accessoryCircular','').replace('case .accessoryCircular:','case .systemLarge:').replace('AccessoryWidgetBackground()','Color.clear')
               if s!=orig: p.write_text(s)
           PYEOF
       - name: Build unsigned IPA
