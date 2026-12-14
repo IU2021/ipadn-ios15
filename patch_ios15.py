@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Patch iPadn v2.3.5 (free, mengangs/ipadn) sources for iOS 15 deployment.
+Run from repo root of cloned upstream (contains iPadn-iOS/)."""
+import pathlib, re, sys
+
+ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+IOS = ROOT / 'iPadn-iOS'
+APP = IOS / 'iPadn'
+EXT = IOS / 'iPadnLiveActivity'
+
+# --- project: deployment target ---
+pbx = IOS / 'iPadn.xcodeproj' / 'project.pbxproj'
+s = pbx.read_text()
+s = s.replace('IPHONEOS_DEPLOYMENT_TARGET = 16.0', 'IPHONEOS_DEPLOYMENT_TARGET = 15.0')
+pbx.write_text(s)
+
+SHIM = r'''
+// iOS 15 compatibility shims (added by patch_ios15.py)
+import SwiftUI
+import UIKit
+
+struct CompatNavigationPath {
+    private(set) var count = 0
+    var isEmpty: Bool { count == 0 }
+    mutating func append<T: Hashable>(_ value: T) { count += 1 }
+}
+typealias NavigationPath = CompatNavigationPath
+
+struct CompatNavigationStack<Content: View>: View {
+    private let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    init(path: Binding<NavigationPath>, @ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View { NavigationView { content }.navigationViewStyle(.stack) }
+}
+
+struct CompatLabeledContent<Label: View, Content: View>: View {
+    private let label: Label
+    private let content: Content
+    init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+        self.content = content(); self.label = label()
+    }
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) where Label == Text {
+        self.label = Text(title); self.content = content()
+    }
+    init(_ title: LocalizedStringKey, value: String) where Label == Text, Content == Text {
+        self.label = Text(title); self.content = Text(verbatim: value)
+    }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            label
+            Spacer(minLength: 12)
+            content.foregroundColor(.secondary).multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+struct CompatShareLink<Label: View>: View {
+    private let item: URL
+    private let label: Label
+    @State private var presented = false
+    init(item: URL, @ViewBuilder label: () -> Label) { self.item = item; self.label = label() }
+    var body: some View {
+        Button { presented = true } label: { label }
+            .sheet(isPresented: $presented) { CompatActivityView(items: [item]) }
+    }
+}
+
+struct CompatActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+extension View {
+    func compatNavigationDestination<D: View>(isPresented: Binding<Bool>,
+                                               @ViewBuilder destination: @escaping () -> D) -> some View {
+        background(NavigationLink(destination: destination(), isActive: isPresented) { EmptyView() }.hidden())
+    }
+    func compatNavigationDestination<T: Hashable, D: View>(for type: T.Type,
+                                                            @ViewBuilder destination: @escaping (T) -> D) -> some View {
+        self
+    }
+}
+'''
+# reuse ToolIntents.swift slot in project for shims (AppIntents is iOS 16+)
+(APP / 'App' / 'ToolIntents.swift').write_text(SHIM)
+VALUE_LINKS = [
+    ('NavigationLink(value: AccountRoute.login)', 'NavigationLink(destination: LoginView())'),
+    ('NavigationLink(value: AccountRoute.installedApps)', 'NavigationLink(destination: InstalledAppsView())'),
+    ('NavigationLink(value: AccountRoute.wifiTransfer)', 'NavigationLink(destination: WiFiTransferView())'),
+    ('NavigationLink(value: AccountRoute.testFlight)', 'NavigationLink(destination: TestFlightRouteDestination())'),
+    ('NavigationLink(value: AccountRoute.settings(.root))', 'NavigationLink(destination: SettingsView(page: .root))'),
+    ('NavigationLink(value: AccountRoute.settings(page))', 'NavigationLink(destination: SettingsView(page: page))'),
+    ('NavigationLink(value: AccountRoute.installation)', 'NavigationLink(destination: InstallationSettingsView())'),
+    ('NavigationLink(value: AccountRoute.searchRegions)', 'NavigationLink(destination: SearchRegionsView())'),
+    ('NavigationLink(value: AccountRoute.versionSource(source.id))', 'NavigationLink(destination: VersionSourceRouteDestination(sourceID: source.id))'),
+    ('NavigationLink(value: AccountRoute.credentials)', 'NavigationLink(destination: CredentialsView())'),
+    ('NavigationLink(value: AccountRoute.storage)', 'NavigationLink(destination: StorageView())'),
+    ('NavigationLink(value: AccountRoute.appUpdate)', 'NavigationLink(destination: AppUpdateRouteDestination())'),
+    ('NavigationLink(value: AccountRoute.support)', 'NavigationLink(destination: SupportView())'),
+    ('NavigationLink(value: PackageRoute.log(record.id))', 'NavigationLink(destination: DecryptLogView(recordID: record.id))'),
+    ('NavigationLink(value: PackageRoute.help)', 'NavigationLink(destination: DecryptHelpView())'),
+    ('NavigationLink(value: PackageRoute.record(id))', 'NavigationLink(destination: DecryptDetailView(recordID: id))'),
+    ('NavigationLink(value: PackageRoute.record(record.id))', 'NavigationLink(destination: DecryptDetailView(recordID: record.id))'),
+]
+
+def patch(s: str) -> str:
+    # navigation
+    s = s.replace('NavigationStack(', 'CompatNavigationStack(')
+    s = s.replace('NavigationStack {', 'CompatNavigationStack {')
+    s = s.replace('.navigationDestination(isPresented:', '.compatNavigationDestination(isPresented:')
+    s = s.replace('.navigationDestination(for:', '.compatNavigationDestination(for:')
+    s = s.replace('navigationDestination(item: item, destination: destination)',
+                  'compatNavigationDestination(isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })) { if let value = item.wrappedValue { destination(value) } }')
+    for a, b in VALUE_LINKS:
+        s = s.replace(a, b)
+    # labeled content / share link
+    s = re.sub(r'\bLabeledContent\b', 'CompatLabeledContent', s)
+    s = re.sub(r'\.labeledContentStyle\([^)]*\)', '', s)
+    s = re.sub(r'\bShareLink\(', 'CompatShareLink(', s)
+    # sleep
+    s = re.sub(r'Task\.sleep\(for: \.milliseconds\(([^)]+)\)\)',
+               r'Task.sleep(nanoseconds: UInt64(\1) * 1_000_000)', s)
+    s = re.sub(r'Task\.sleep\(for: \.seconds\(([^)]+)\)\)',
+               r'Task.sleep(nanoseconds: UInt64(Double(\1) * 1_000_000_000))', s)
+    s = s.replace('Task.sleep(for: delay)', 'Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))')
+    s = s.replace('delay: Duration = .milliseconds(300)', 'delay: Double = 0.3')
+    # locale iOS16 APIs
+    s = s.replace('.language.languageCode?.identifier', '.languageCode')
+    s = s.replace('Locale.current.region?.identifier', 'Locale.current.regionCode')
+    s = re.sub(r'Locale\(identifier: ([^)]+)\)\.region\?\.identifier', r'Locale(identifier: \1).regionCode', s)
+    # url path percentEncoded
+    s = re.sub(r'(\w+)\.path\(percentEncoded: true\)',
+               r'(URLComponents(url: \1, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? \1.path)', s)
+    # view modifiers iOS16
+    s = re.sub(r'\.scrollContentBackground\([^)]*\)', '', s)
+    s = re.sub(r'\.toolbarBackground\([^)]*\)', '', s)
+    s = re.sub(r'\.presentationDetents\(\[[^\]]*\]\)', '', s)
+    s = re.sub(r'\.presentationDragIndicator\([^)]*\)', '', s)
+    s = re.sub(r'\.contentTransition\(\.[a-zA-Z]+\([^)]*\)\)', '', s)
+    s = re.sub(r'\.contentTransition\([^)]*\)', '', s)
+    s = re.sub(r'\.scrollDismissesKeyboard\([^)]*\)', '', s)
+    s = re.sub(r'\.scrollDisabled\([^)]*\)', '', s)
+    s = s.replace('.foregroundStyle(.tint)', '.foregroundColor(.accentColor)')
+    s = re.sub(r'\.fontWeight\(\.(\w+)\)', r'.font(.body.weight(.\1))', s)
+    # widget grid / accessory
+    s = s.replace('Grid(horizontalSpacing: 8, verticalSpacing: 8)', 'VStack(spacing: 8)')
+    s = s.replace('GridRow', 'HStack')
+    s = s.replace('if sizeClass == .regular {', 'if #available(iOS 16.0, *), sizeClass == .regular {')
+    s = s.replace(', .accessoryCircular', '')
+    s = s.replace('case .accessoryCircular:', 'case .systemLarge:')
+    s = s.replace('AccessoryWidgetBackground()', 'Color.clear')
+    return s
+
+for base in (APP, EXT):
+    for p in base.rglob('*.swift'):
+        orig = p.read_text()
+        new = patch(orig)
+        if new != orig:
+            p.write_text(new)
+
+# --- Localization.swift rewrite (String.LocalizationValue is iOS 16) ---
+loc = APP / 'App' / 'Localization.swift'
+loc.write_text('''import Foundation
+
+enum AppText {
+    nonisolated(unsafe) static var locale: Locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+    static var formattingLocale: Locale { .current }
+
+    static func text(_ value: String, in locale: Locale? = nil) -> String {
+        let locale = locale ?? AppText.locale
+        let bundle = table(for: locale) ?? Bundle.main
+        return NSLocalizedString(value, tableName: nil, bundle: bundle, value: value, comment: "")
+    }
+
+    private static func table(for locale: Locale) -> Bundle? {
+        let identifier = locale.identifier.replacingOccurrences(of: "_", with: "-")
+        let language = locale.languageCode
+        return tables.withLock { cache in
+            if let cached = cache[identifier] { return cached }
+            let available = Bundle.main.localizations
+            let match = available.first { $0.caseInsensitiveCompare(identifier) == .orderedSame }
+                ?? available.first { sameLanguageAndScript($0, locale) }
+                ?? available.first { Locale(identifier: $0).languageCode == language }
+            let bundle = match.flatMap { Bundle.main.path(forResource: $0, ofType: "lproj") }.flatMap(Bundle.init(path:))
+            cache[identifier] = bundle
+            return bundle
+        }
+    }
+
+    private static let tables = NSLockedValue<[String: Bundle?]>([:])
+
+    static func sameLanguageAndScript(_ localization: String, _ locale: Locale) -> Bool {
+        func parts(_ id: String) -> (String, String?) {
+            let comps = id.replacingOccurrences(of: "_", with: "-").split(separator: "-").map(String.init)
+            let script = comps.first { $0.count == 4 }
+            return (comps.first?.lowercased() ?? "", script?.lowercased())
+        }
+        let a = parts(localization)
+        let b = parts(locale.identifier)
+        if a.0 != b.0 { return false }
+        if let sa = a.1, let sb = b.1 { return sa == sb }
+        // zh-Hans vs zh_CN style: infer script from region
+        if a.0 == "zh" {
+            let region = locale.regionCode?.uppercased()
+            let wantsHant = ["TW", "HK", "MO"].contains(region ?? "")
+            return wantsHant ? a.1 == "hant" : a.1 == "hans"
+        }
+        return true
+    }
+}
+''')
+
+# --- DesignSystem: ChipFlow Layout (iOS16) -> LazyVGrid; MenuChip sizeThatFits removal ---
+ds = APP / 'Views' / 'DesignSystem.swift'
+s = ds.read_text()
+start = s.find('struct ChipFlow: Layout {')
+end = s.find('/// A capsule chip', start)
+if start != -1 and end != -1:
+    chip = '''struct ChipFlow<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: spacing)], alignment: .leading, spacing: spacing) {
+            content()
+        }
+    }
+}
+
+'''
+    s = s[:start] + chip + s[end:]
+# remove MenuChip sizeThatFits (ProposedViewSize iOS16)
+s = re.sub(r'\n    func sizeThatFits\(_ proposal: ProposedViewSize[^\n]*\n[^\n]*\n[^\n]*\n    \}\n', '\n', s)
+ds.write_text(s)
+
+# --- WatchViews: Charts (iOS16) -> simple list ---
+wv = APP / 'Views' / 'WatchViews.swift'
+s = wv.read_text()
+s = s.replace('import Charts\n', '')
+start = s.find('struct PriceHistoryChart: View {')
+if start != -1:
+    # struct is last in file? check braces balance from start
+    depth = 0; i = s.find('{', start); j = i
+    while j < len(s):
+        if s[j] == '{': depth += 1
+        elif s[j] == '}':
+            depth -= 1
+            if depth == 0: break
+        j += 1
+    replacement = '''struct PriceHistoryChart: View {
+    let record: WatchRecord
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(record.history.suffix(8).enumerated()), id: \\.offset) { item in
+                HStack {
+                    Text(item.element.date, style: .date).font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Text(WatchService.format(item.element.price, currency: record.currency)).font(.caption)
+                }
+            }
+        }
+        .accessibilityLabel("价格走势")
+    }
+}'''
+    s = s[:start] + replacement + s[j+1:]
+    wv.write_text(s)
+
+# --- AppDetailView: CardLabeledContentStyle removal ---
+ad = APP / 'Views' / 'AppDetailView.swift'
+s = ad.read_text()
+start = s.find('private struct CardLabeledContentStyle')
+if start != -1:
+    depth = 0; i = s.find('{', start); j = i
+    while j < len(s):
+        if s[j] == '{': depth += 1
+        elif s[j] == '}':
+            depth -= 1
+            if depth == 0: break
+        j += 1
+    s = s[:start] + s[j+1:]
+    ad.write_text(s)
+
+# --- toolbar buildIf (iOS16 ToolbarContentBuilder) ---
+av = APP / 'Views' / 'AccountsView.swift'
+s = av.read_text()
+s = s.replace('''        .toolbar {
+            if busy { ToolbarItem(placement: .compatibleTopBarTrailing) { Button("取消") { loginTask?.cancel() } } }
+        }''', '''        .toolbar {
+            ToolbarItem(placement: .compatibleTopBarTrailing) {
+                if busy { Button("取消") { loginTask?.cancel() } }
+            }
+        }''')
+av.write_text(s)
+
+iv = APP / 'Views' / 'InstallationSettingsView.swift'
+s = iv.read_text()
+s = s.replace('''                if pairing.phase.isActive {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消配对", role: .destructive) {
+                            pairing.cancel()
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("installation.pairing-cancel")
+                    }
+                }''', '''                ToolbarItem(placement: .cancellationAction) {
+                    if pairing.phase.isActive {
+                        Button("取消配对", role: .destructive) {
+                            pairing.cancel()
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("installation.pairing-cancel")
+                    }
+                }''')
+iv.write_text(s)
+
+# --- RevealInteraction accessibilityActions (iOS16) removal ---
+ri = APP / 'Views' / 'RevealInteraction.swift'
+s = ri.read_text()
+s = s.replace('''            .accessibilityActions {
+                ForEach(Array(actions.enumerated()), id: \\.offset) { _, item in
+                    Button(item.title) { if enabled { commit(item) } }
+                }
+            }
+''', '')
+ri.write_text(s)
+
+# --- SharedViews: make route destinations internal for value-link transforms ---
+sv = APP / 'Views' / 'SharedViews.swift'
+s = sv.read_text()
+s = s.replace('private struct TestFlightRouteDestination', 'struct TestFlightRouteDestination')
+s = s.replace('private struct VersionSourceRouteDestination', 'struct VersionSourceRouteDestination')
+s = s.replace('private struct AppUpdateRouteDestination', 'struct AppUpdateRouteDestination')
+sv.write_text(s)
+
+print('patch done')
