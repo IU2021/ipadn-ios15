@@ -377,3 +377,27 @@ trap report_errors ERR
 s = s.replace('#!/bin/bash\nset -euo pipefail\n', hook, 1)
 bs.write_text(s)
 print('round2 patch done')
+
+# --- round 3: packaging hardening (install error 172: missing Info.plist) ---
+import plistlib
+for plist_path in (APP / 'Info.plist', EXT / 'Info.plist'):
+    if plist_path.exists():
+        info = plistlib.loads(plist_path.read_bytes())
+        info['MinimumOSVersion'] = '15.0'
+        plist_path.write_bytes(plistlib.dumps(info, sort_keys=False))
+
+bs = IOS / 'scripts' / 'build_unsigned_ipa.sh'
+s = bs.read_text()
+# replace ditto packaging (adds __MACOSX/AppleDouble entries some installers choke on)
+old = 'ditto -c -k --keepParent "$package_root/Payload" "$project_root/build/iPadn-unsigned.ipa"'
+new = '''test -f "$package_root/Payload/iPadn.app/Info.plist" || { echo "ERROR: Payload/iPadn.app/Info.plist missing before packaging"; ls -la "$package_root/Payload/iPadn.app" || true; exit 1; }
+rm -f "$project_root/build/iPadn-unsigned.ipa"
+(cd "$package_root" && zip -qry "$project_root/build/iPadn-unsigned.ipa" Payload -x '*/__MACOSX/*' '*/._*')
+echo "IPA contents (top):"
+unzip -l "$project_root/build/iPadn-unsigned.ipa" | head -30
+unzip -l "$project_root/build/iPadn-unsigned.ipa" | grep -q "Payload/iPadn.app/Info.plist" || { echo "ERROR: Info.plist not in IPA"; exit 1; }
+echo "Info.plist verified inside IPA"'''
+assert old in s
+s = s.replace(old, new)
+bs.write_text(s)
+print('round3 packaging patch done')
