@@ -645,3 +645,71 @@ s = s.replace('''        // Let fast-scrolled rows pass untouched and wait until
         }''')
 ad.write_text(s)
 print('round9 degrade patch done')
+
+# --- round 10: appearance + flat icon on iOS 15 ---
+# Theme: preferredColorScheme on TabView does not reliably reach pushed
+# NavigationView pages on iOS 15. Force window overrideUserInterfaceStyle
+# for every window whenever settings configure runs.
+al = APP / 'Services' / 'AppLock.swift'
+s = al.read_text()
+s = s.replace('''        updateCover(active: true)
+        window?.overrideUserInterfaceStyle = style''', '''        updateCover(active: true)
+        window?.overrideUserInterfaceStyle = style
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for w in scene.windows where w !== window {
+                w.overrideUserInterfaceStyle = style
+            }
+        }''')
+al.write_text(s)
+
+# Icon: automatic variants are iOS 18 appearance icons; map to concrete
+# dark/light alternates on iOS 15, never gate on supportsAlternateIcons,
+# and apply directly without the reconciliation maze.
+ic = APP / 'Services' / 'AppIconService.swift'
+s = ic.read_text()
+s = s.replace('case (.dimensional, .automatic): return "AppIconAuto"',
+              'case (.dimensional, .automatic): return "AppIconDark"')
+s = s.replace('case (.flat, .automatic): return "AppIconFlat"',
+              'case (.flat, .automatic): return "AppIconFlatDark"')
+s = s.replace('var supported: Bool { simulatesChanges || UIApplication.shared.supportsAlternateIcons }',
+              'var supported: Bool { true }')
+# direct apply: replace whole apply body start guard chain
+s = _re.sub(r'    private func apply\(_ choice: Selection, reapplyPrimary: Bool = false\) async throws \{.*?\n    private struct IconRequestTimeout',
+'''    private func apply(_ choice: Selection, reapplyPrimary: Bool = false) async throws {
+        guard !changing else { throw ToolError.message(AppText.text("正在等待系统处理图标切换")) }
+        changing = true
+        defer { changing = false }
+        if simulatesChanges { current = choice; return }
+        let error = await request(choice)
+        if error == nil {
+            confirm(choice); return
+        }
+        // One retry after SpringBoard settles.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let retry = await request(choice)
+        if retry == nil {
+            confirm(choice); return
+        }
+        throw ToolError.message(AppText.text("图标更换失败，请稍后重试"))
+    }
+
+    private struct IconRequestTimeout''', s, flags=_re.S)
+ic.write_text(s)
+
+# Settings pickers: segmented style works inside iOS 15 NavigationView forms
+sv = APP / 'Views' / 'SettingsView.swift'
+s = sv.read_text()
+s = s.replace('''                Picker("外观", selection: $store.settings.appearance) {
+                    Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
+                }''', '''                Picker("外观", selection: $store.settings.appearance) {
+                    Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
+                }
+                .pickerStyle(.segmented)''')
+s = s.replace('''                .disabled(icons.changing || !icons.supported)
+                .accessibilityIdentifier("settings.icon.theme")''', '''                .pickerStyle(.segmented)
+                .disabled(icons.changing)
+                .accessibilityIdentifier("settings.icon.theme")''')
+s = s.replace('}.buttonStyle(.plain).disabled(icons.changing || !icons.supported)',
+              '}.buttonStyle(.plain).disabled(icons.changing)')
+sv.write_text(s)
+print('round10 appearance/icon patch done')
