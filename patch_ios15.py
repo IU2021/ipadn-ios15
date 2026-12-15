@@ -899,3 +899,66 @@ assert old_map in s, 'compactMap block not found'
 s = s.replace(old_map, new_loop)
 ss.write_text(s)
 print('round14 sequential third-party fetch patch done')
+
+# --- round 15: alternate icons still fail OSStatus -54 on device.
+# Loose PNGs are RGBA; iOS rejects alternate icons with an alpha channel.
+# Flatten every AlternateIcons PNG to opaque RGB (pure stdlib PNG codec).
+import struct as _struct, zlib as _zlib
+def _flatten_png(path, bg):
+    data = path.read_bytes()
+    assert data[:8] == b'\x89PNG\r\n\x1a\n'
+    pos = 8; idat = b''; plte = None; trns = None; hdr = None
+    while pos < len(data):
+        ln = _struct.unpack('>I', data[pos:pos+4])[0]; typ = data[pos+4:pos+8]
+        chunk = data[pos+8:pos+8+ln]; pos += 12 + ln
+        if typ == b'IHDR': hdr = _struct.unpack('>IIBBBBB', chunk)
+        elif typ == b'PLTE': plte = chunk
+        elif typ == b'tRNS': trns = chunk
+        elif typ == b'IDAT': idat += chunk
+        elif typ == b'IEND': break
+    w, h, depth, color, comp, filt, inter = hdr
+    assert depth == 8 and inter == 0, (path, hdr)
+    ch = {0:1, 2:3, 3:1, 4:2, 6:4}[color]
+    raw = _zlib.decompress(idat); stride = w * ch
+    out_rows = []; prev = bytearray(stride); p = 0
+    for y in range(h):
+        f = raw[p]; p += 1; row = bytearray(raw[p:p+stride]); p += stride
+        for i in range(stride):
+            a = row[i-ch] if i >= ch else 0; b = prev[i]
+            c = prev[i-ch] if i >= ch else 0
+            if f == 1: row[i] = (row[i] + a) & 255
+            elif f == 2: row[i] = (row[i] + b) & 255
+            elif f == 3: row[i] = (row[i] + (a+b)//2) & 255
+            elif f == 4:
+                pp = a + b - c; pa, pb, pc = abs(pp-a), abs(pp-b), abs(pp-c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 255
+        prev = row
+        rgb = bytearray()
+        for x in range(w):
+            px = row[x*ch:(x+1)*ch]
+            if color == 6: r, g, bl, al = px
+            elif color == 2: r, g, bl, al = px[0], px[1], px[2], 255
+            elif color == 0: r = g = bl = px[0]; al = 255
+            elif color == 4: r = g = bl = px[0]; al = px[1]
+            else:
+                idx = px[0]; r, g, bl = plte[idx*3:idx*3+3]
+                al = trns[idx] if trns and idx < len(trns) else 255
+            if al < 255:
+                r = (r*al + bg[0]*(255-al))//255
+                g = (g*al + bg[1]*(255-al))//255
+                bl = (bl*al + bg[2]*(255-al))//255
+            rgb += bytes((r, g, bl))
+        out_rows.append(b'\x00' + bytes(rgb))
+    def _chunk(typ, payload):
+        return _struct.pack('>I', len(payload)) + typ + payload + _struct.pack('>I', _zlib.crc32(typ+payload) & 0xffffffff)
+    png = b'\x89PNG\r\n\x1a\n'
+    png += _chunk(b'IHDR', _struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+    png += _chunk(b'IDAT', _zlib.compress(b''.join(out_rows), 9))
+    png += _chunk(b'IEND', b'')
+    path.write_bytes(png)
+_alt = APP / 'Resources' / 'AlternateIcons'
+for _p in sorted(_alt.glob('*.png')):
+    _bg = (0, 0, 0) if 'Dark' in _p.name else (255, 255, 255)
+    _flatten_png(_p, _bg)
+print('round15 alternate icon alpha flatten done')
