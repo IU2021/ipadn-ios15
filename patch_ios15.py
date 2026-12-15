@@ -971,3 +971,5 @@ if 'COMPRESS_PNG_FILES' not in s:
                   'ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\t\t\t\tCOMPRESS_PNG_FILES = NO')
     pbx.write_text(s)
 print('round16 png compression off done')
+
+# round16 rebuild trigger
