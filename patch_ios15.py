@@ -567,3 +567,81 @@ s = s.replace('''            image = decoded
         .onDisappear { iconTask?.cancel() }''')
 ad.write_text(s)
 print('round8 detail crash patch done')
+
+# --- round 9: root-cause degrade for intermittent first-load crash ---
+# First visit to a new app: cache miss -> up to 20 rows appear at once, each
+# firing metadata+icon loads and mutating row @State plus parent @State
+# (metadataFailures/metadataStopped/searchMetadataRevision) during scroll
+# layout -> iOS 15 AttributeGraph crash. Second visit hits cache, no crash.
+# Degrade: no history icons, 10-row pages, manual load-more only, no
+# animation/redacted/contextMenu on rows, parent callbacks no-op, and
+# metadata loads serialized through a gate with stagger.
+s = ad.read_text()
+s = s.replace('let showIcons = store.settings.showHistoryIcons', 'let showIcons = false')
+s = s.replace('versionPageLimit = 20', 'versionPageLimit = 10')
+s = s.replace('versionPageLimit += 20', 'versionPageLimit += 10')
+# remove auto-prefetch task on load-more footer
+s = _re.sub(r'\n                    \.task\(id: limit\) \{.*?\n                    \}', '', s, flags=_re.S)
+# expand toggle without animation
+s = s.replace('withAnimation(.compatibleSnappy) { showAllVersions.toggle(); versionPageLimit = 10 }',
+              'showAllVersions.toggle(); versionPageLimit = 10')
+# note toggle without animation
+s = s.replace('''                    onToggleNote: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            if expandedNotes.contains(version.id) { expandedNotes.remove(version.id) }
+                            else { expandedNotes.insert(version.id) }
+                        }
+                    },''', '''                    onToggleNote: {
+                        if expandedNotes.contains(version.id) { expandedNotes.remove(version.id) }
+                        else { expandedNotes.insert(version.id) }
+                    },''')
+# parent callbacks: stop per-row parent @State mutation storms
+s = s.replace('''                    onVersionResolved: {
+                        if !versionSearch.isEmpty { searchMetadataRevision &+= 1 }
+                    },
+                    onAuthFailure: { metadataStopped = true },
+                    onFailure: {
+                        metadataFailures += 1
+                        if metadataFailures >= 5 { metadataStopped = true }
+                    },
+                    onSuccess: { metadataFailures = 0 }''', '''                    onVersionResolved: {},
+                    onAuthFailure: { metadataStopped = true },
+                    onFailure: {},
+                    onSuccess: {}''')
+# row: drop redacted placeholders, transaction, contextMenu
+s = s.replace('.redacted(reason: reading ? .placeholder : [])\n            ', '')
+s = s.replace('.redacted(reason: readingSize ? .placeholder : [])\n                ', '')
+s = _re.sub(r'        \.contextMenu \{.*?\n        \}\n', '', s, flags=_re.S)
+s = s.replace('        .transaction { $0.animation = nil }\n', '')
+# serialize metadata loads: gate actor + stagger in loadMetadataIfNeeded
+s = s.replace('private struct VersionRowView: View {', '''private actor VersionLoadGate {
+    static let shared = VersionLoadGate()
+    private var busy = false
+    func acquire() async -> Bool {
+        while busy {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if Task.isCancelled { return false }
+        }
+        busy = true
+        return true
+    }
+    func release() { busy = false }
+}
+
+private struct VersionRowView: View {''')
+s = s.replace('''        // Let fast-scrolled rows pass untouched and wait until active scrolling stops.
+        do {
+            try await Task.sleep(nanoseconds: 180_000_000)
+            try await scrollGate.waitUntilSettled()
+        } catch {
+            return
+        }''', '''        // iOS 15: serialize first-load metadata fetches, one row at a time.
+        guard await VersionLoadGate.shared.acquire() else { return }
+        defer { Task { await VersionLoadGate.shared.release() } }
+        do {
+            try await Task.sleep(nanoseconds: 250_000_000)
+        } catch {
+            return
+        }''')
+ad.write_text(s)
+print('round9 degrade patch done')
