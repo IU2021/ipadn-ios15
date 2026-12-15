@@ -812,3 +812,34 @@ for name in ('AppIconAuto', 'AppIconDark', 'AppIconFlat',
     if d.exists():
         _shutil.rmtree(d)
 print('round12 alternate icon classic-mode patch done')
+
+# --- round 13: history crash defensive degrade (data layer) ---
+# Pure-text rows still crashed after the spinner, so the fault is in the
+# load/reconcile/render pipeline, not row content. Degrade hard:
+# dedupe + cap the list, no metadata reads, no release-notes reconcile,
+# no _VariadicView private API, small pages.
+ad = APP / 'Views' / 'AppDetailView.swift'
+s = ad.read_text()
+# 1) dedupe by version ID and cap at 200 newest before any reconcile work
+s = s.replace('''            try Task.checkCancellation()
+            var sanitizedResult = result''',
+'''            try Task.checkCancellation()
+            var seenIDs = Set<String>()
+            var sanitizedResult = Array(result.filter { seenIDs.insert($0.id).inserted }.prefix(200))''')
+# 2) skip cached-metadata reconcile loop and release-notes reconcile
+s = s.replace('''            for (id, entry) in cached {''',
+'''            for (id, entry) in [String: VersionMetadata]() {''')
+s = s.replace('''            reconcileWithReleaseNotes()
+            metadataBox.versionsSnapshot = versions''',
+'''            metadataBox.versionsSnapshot = versions''')
+# 3) never read per-version metadata on iOS 15
+s = s.replace('''    private var readsMetadata: Bool { usesApple && versionNote == nil && !metadataStopped }''',
+'''    private var readsMetadata: Bool { false }''')
+# 4) small pages, no auto-prefetch growth
+s = s.replace('versionPageLimit += 60', 'versionPageLimit += 10')
+s = s.replace('versionPageLimit = 60', 'versionPageLimit = 10')
+# 5) CardSection without _VariadicView private API
+s = s.replace('''                _VariadicView.Tree(CardRows()) { content }''',
+'''                VStack(alignment: .leading, spacing: 0) { content }''')
+ad.write_text(s)
+print('round13 history defensive patch done')
