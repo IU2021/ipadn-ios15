@@ -962,3 +962,12 @@ for _p in sorted(_alt.glob('*.png')):
     _bg = (0, 0, 0) if 'Dark' in _p.name else (255, 255, 255)
     _flatten_png(_p, _bg)
 print('round15 alternate icon alpha flatten done')
+
+# --- round 16: Xcode PNG optimization re-added alpha (CgBI) to the
+# flattened alternate icons in the built IPA. Disable PNG compression.
+s = pbx.read_text()
+if 'COMPRESS_PNG_FILES' not in s:
+    s = s.replace('ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO',
+                  'ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\t\t\t\tCOMPRESS_PNG_FILES = NO')
+    pbx.write_text(s)
+print('round16 png compression off done')
