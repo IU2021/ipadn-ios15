@@ -843,3 +843,59 @@ s = s.replace('''                _VariadicView.Tree(CardRows()) { content }''',
 '''                VStack(alignment: .leading, spacing: 0) { content }''')
 ad.write_text(s)
 print('round13 history defensive patch done')
+
+# --- round 14: crash log 2026-12-15 16:28, EXC_BREAKPOINT in
+# VersionService.thirdParty closure #2 (the withTaskGroup body), with a
+# second concurrent fetch running. Swift concurrency back-deployed on
+# iOS 15.4 traps in the task-group machinery. Fetch sources sequentially,
+# cap records, plain loop instead of compactMap closure.
+ss = APP / 'Services' / 'StoreService.swift'
+s = ss.read_text()
+old_group = '''        let (sourceResults, allSucceeded) = await withTaskGroup(
+            of: (Int, Result<[AppVersion], Error>).self,
+            returning: ([[AppVersion]], Bool).self
+        ) { group in
+            for (index, source) in enabled.enumerated() {
+                group.addTask {
+                    do { return (index, .success(try await Self.fetch(appID, source: source))) }
+                    catch { return (index, .failure(error)) }
+                }
+            }
+            var lists = Array(repeating: [AppVersion](), count: enabled.count)
+            var complete = true
+            for await (index, result) in group {
+                switch result {
+                case .success(let versions): lists[index] = versions
+                case .failure: complete = false
+                }
+            }
+            return (lists, complete)
+        }'''
+new_seq = '''        var sourceResults: [[AppVersion]] = []
+        var allSucceeded = true
+        for source in enabled {
+            do { sourceResults.append(try await Self.fetch(appID, source: source)) }
+            catch { sourceResults.append([]); allSucceeded = false }
+        }'''
+assert old_group in s, 'task group block not found'
+s = s.replace(old_group, new_seq)
+s = s.replace('Array(records.suffix(2000).reversed())', 'Array(records.suffix(500).reversed())')
+s = s.replace('Array(records.prefix(2000))', 'Array(records.prefix(500))')
+old_map = '''        return ordered.compactMap { record in
+            let id = plistString(record["external_identifier"])
+            guard !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }), seen.insert(id).inserted else { return nil }
+            let version = sanitizedVersion(plistString(record["bundle_version"]), rejectingID: id)
+            return AppVersion(id: id, version: version, source: source.name)
+        }'''
+new_loop = '''        var out: [AppVersion] = []
+        for record in ordered {
+            let id = plistString(record["external_identifier"])
+            if id.isEmpty || !id.allSatisfy({ $0.isASCII && $0.isNumber }) || !seen.insert(id).inserted { continue }
+            let version = sanitizedVersion(plistString(record["bundle_version"]), rejectingID: id)
+            out.append(AppVersion(id: id, version: version, source: source.name))
+        }
+        return out'''
+assert old_map in s, 'compactMap block not found'
+s = s.replace(old_map, new_loop)
+ss.write_text(s)
+print('round14 sequential third-party fetch patch done')
