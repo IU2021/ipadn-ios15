@@ -519,3 +519,51 @@ publish_ipa || echo "::error::PUBLISH_FAIL exception"
 '''
 bs.write_text(s)
 print('round7 publish patch done')
+
+# --- round 8: fix AppDetail version-history crash on iOS 15 ---
+# iOS 15 SwiftUI: LazyVStack inside NavigationView crashes (AttributeGraph)
+# when rows are inserted while scrolling and each row mutates @State from
+# .task(id:). Use plain VStack, onAppear-driven loads, no shimmer mask,
+# smaller pages.
+ad = APP / 'Views' / 'AppDetailView.swift'
+s = ad.read_text()
+s = s.replace('LazyVStack(alignment: .leading, spacing: 0)', 'VStack(alignment: .leading, spacing: 0)')
+s = s.replace('versionPageLimit = 60', 'versionPageLimit = 20')
+s = s.replace('versionPageLimit += 60', 'versionPageLimit += 20')
+s = s.replace('@State private var versionPageLimit = 60', '@State private var versionPageLimit = 20')
+# skeleton shimmer duplicates content via mask; drop it on iOS 15
+s = s.replace('.monochromeShimmer()\n        .padding(.vertical, 2)', '.padding(.vertical, 2)')
+# row metadata load: .task(id:) -> onAppear/onDisappear managed task
+s = s.replace('''    @State private var liveMetadata: VersionMetadata?
+    @State private var isLoading = false
+    @State private var loadedContext = ""''', '''    @State private var liveMetadata: VersionMetadata?
+    @State private var isLoading = false
+    @State private var loadedContext = ""
+    @State private var loadTask: Task<Void, Never>?''')
+s = s.replace('''        .task(id: "\\(version.id)-\\(versionsKey)-\\(readsMetadata)-\\(versionsStale)-\\(showHistoryIcons)") {
+            await loadMetadataIfNeeded()
+        }''', '''        .onAppear {
+            loadTask?.cancel()
+            loadTask = Task { await loadMetadataIfNeeded() }
+        }
+        .onDisappear { loadTask?.cancel() }''')
+# icon load: same treatment, and do not mutate state in onDisappear
+s = s.replace('''    @State private var image: UIImage?
+    @State private var loadedImageKey: String?''', '''    @State private var image: UIImage?
+    @State private var loadedImageKey: String?
+    @State private var iconTask: Task<Void, Never>?''')
+import re as _re
+s = _re.sub(r'        \.task\(id: "\\\(context\)-\\\(versionID\)-\\\(available == true\)"\) \{',
+            '        .onAppear { iconTask?.cancel(); iconTask = Task {', s)
+s = s.replace('''            image = decoded
+            loadedImageKey = cacheKey
+        }
+        .onDisappear {
+            if image != nil { image = nil }
+            loadedImageKey = nil
+        }''', '''            image = decoded
+            loadedImageKey = cacheKey
+        } }
+        .onDisappear { iconTask?.cancel() }''')
+ad.write_text(s)
+print('round8 detail crash patch done')
