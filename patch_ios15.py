@@ -788,3 +788,27 @@ s = s.replace('''        throw ToolError.message(AppText.text("图标更换失�
         throw ToolError.message(statusHint ?? AppText.text("图标更换失败，请稍后重试"))''')
 ic.write_text(s)
 print('round11 icon diagnostics done')
+
+# --- round 12: flat icon OSStatus -54 (permErr) on iOS 15 ---
+# Built bundle looked complete (alternate PNGs at root, declarations
+# present, supported/bundled true) yet setAlternateIconName failed -54.
+# Cause: ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS=YES with
+# iOS 18-style single-size (1024 universal) alternate appiconsets makes
+# actool take over CFBundleIcons and inject CFBundleIconName into every
+# alternate entry; iOS 15 SpringBoard then resolves the alternate via
+# the asset catalog and rejects it. Fall back to the classic iOS 10.3
+# mechanism: manual CFBundleAlternateIcons in Info.plist + loose PNGs
+# (already in Resources/AlternateIcons and in the project).
+import shutil as _shutil
+s = pbx.read_text()
+assert 'ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES' in s
+s = s.replace('ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES',
+              'ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO')
+pbx.write_text(s)
+catalog = APP / 'Resources' / 'Assets.xcassets'
+for name in ('AppIconAuto', 'AppIconDark', 'AppIconFlat',
+             'AppIconFlatDark', 'AppIconFlatLight', 'AppIconLight'):
+    d = catalog / (name + '.appiconset')
+    if d.exists():
+        _shutil.rmtree(d)
+print('round12 alternate icon classic-mode patch done')
