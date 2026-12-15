@@ -713,3 +713,78 @@ s = s.replace('}.buttonStyle(.plain).disabled(icons.changing || !icons.supported
               '}.buttonStyle(.plain).disabled(icons.changing)')
 sv.write_text(s)
 print('round10 appearance/icon patch done')
+
+# --- round 11: radical degrade history rows + icon diagnostics ---
+# History: rows become pure text (cached metadata only, zero async loads,
+# no icons/notes/contextMenu). Download by version ID still works.
+s = ad.read_text()
+simple_row = '''private struct SimpleVersionRow: View {
+    let store: ToolStore
+    let app: StoreApp
+    let version: AppVersion
+    let name: String
+    let dateText: String?
+    let onEnqueued: () -> Void
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name != AppVersion.unknown ? "版本 \\(name)" : "未知版本")
+                    .font(.body.weight(.semibold))
+                Text("版本 ID \\(version.id)" + (dateText.map { " · \\($0)" } ?? ""))
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            Spacer(minLength: 8)
+            StoreDownloadActionButton(
+                app: app,
+                versionID: version.id,
+                marketingVersion: name != AppVersion.unknown ? name : nil,
+                idleTitle: "下载",
+                filled: false,
+                alignment: .center,
+                onEnqueued: onEnqueued
+            )
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct VersionRowView: View {'''
+assert 'private struct VersionRowView: View {' in s
+s = s.replace('private struct VersionRowView: View {', simple_row, 1)
+# replace row usage in versionSection
+pattern = _re.compile(r'            versionCardRow \{\n                VersionRowView\(.*?\.disabled\(versionsStale\)\n            \}', _re.S)
+replacement = '''            versionCardRow {
+                SimpleVersionRow(
+                    store: store,
+                    app: app,
+                    version: version,
+                    name: initialName,
+                    dateText: effectiveInfo?.released?.formatted(Self.releaseDateFormat),
+                    onEnqueued: reloadIfLicenseWasMissing
+                )
+                .opacity(versionsStale ? 0.4 : 1)
+                .disabled(versionsStale)
+            }'''
+s2, n = pattern.subn(replacement, s)
+assert n == 1, f'version row replace count {n}'
+s = s2
+s = s.replace('versionCardRow { VersionRowSkeleton() }',
+              'versionCardRow { Text("加载版本列表…").font(.subheadline).foregroundColor(.secondary) }')
+ad.write_text(s)
+print('round11 history simple rows done')
+
+# Icon: restore original alternate names (round10 remap may mismatch
+# remembered/system state) and surface the real system error.
+ic = APP / 'Services' / 'AppIconService.swift'
+s = ic.read_text()
+s = s.replace('case (.dimensional, .automatic): return "AppIconDark"',
+              'case (.dimensional, .automatic): return "AppIconAuto"')
+s = s.replace('case (.flat, .automatic): return "AppIconFlatDark"',
+              'case (.flat, .automatic): return "AppIconFlat"')
+s = s.replace('''        throw ToolError.message(AppText.text("图标更换失败，请稍后重试"))''',
+'''        let detail = retry?.localizedDescription ?? error?.localizedDescription ?? "unknown"
+        statusHint = "图标切换失败：\\(detail)（alternate=\\(choice.alternateName ?? "primary")，supported=\\(UIApplication.shared.supportsAlternateIcons)，bundled=\\(choice.alternateName.map { Self.bundledAlternateIsAvailable($0) } ?? true)）"
+        throw ToolError.message(statusHint ?? AppText.text("图标更换失败，请稍后重试"))''')
+ic.write_text(s)
+print('round11 icon diagnostics done')
